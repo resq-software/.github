@@ -2,10 +2,10 @@
   <img src="https://raw.githubusercontent.com/resq-software/.github/main/assets/resq-icon-color.svg" alt="ResQ Systems mark" width="88">
   <h1>ResQ Systems</h1>
   <p><strong>Coordination software for disaster response.</strong></p>
-  <p>Resilient coordination, simulation, and operator tooling for systems working through degraded networks and infrastructure.</p>
+  <p>What runs today is a browser-based simulation. Aircraft integration and field tests haven't happened yet. Keeping aircraft coordinated when GPS and radio links degrade is in research and development.</p>
 
   [![Get started](https://img.shields.io/badge/get_started-get.resq.software-238636?style=flat-square&logo=gnubash&logoColor=white)](https://get.resq.software)
-  [![Live visualization](https://img.shields.io/badge/live_viz-viz.resq.software-0e7490?style=flat-square)](https://viz.resq.software)
+  [![Browser-based simulation](https://img.shields.io/badge/simulation-viz.resq.software-0e7490?style=flat-square)](https://viz.resq.software)
   [![Documentation](https://img.shields.io/badge/docs-docs.resq.software-2563eb?style=flat-square)](https://docs.resq.software)
   [![Research](https://img.shields.io/badge/research-research.resq.software-7c3aed?style=flat-square)](https://research.resq.software)
   [![License](https://img.shields.io/badge/license-Apache--2.0-475569?style=flat-square)](https://github.com/resq-software/.github/blob/main/LICENSE)
@@ -13,7 +13,7 @@
 
 ## Start building
 
-Bootstrap a reproducible RESQ development environment:
+Bootstrap a reproducible ResQ development environment:
 
 ```bash
 curl -fsSL https://get.resq.software | sh
@@ -29,7 +29,7 @@ The onboarding flow authenticates with GitHub, installs a pinned Nix toolchain, 
   <tr>
     <td width="25%" valign="top">
       <a href="https://research.resq.software"><strong>Research</strong></a><br>
-      Working papers, technical notes, and field reports on emergency-response software.
+      Working papers and technical notes on emergency-response software.
     </td>
     <td width="25%" valign="top">
       <a href="https://viz.resq.software"><strong>Viz</strong></a><br>
@@ -37,11 +37,11 @@ The onboarding flow authenticates with GitHub, installs a pinned Nix toolchain, 
     </td>
     <td width="25%" valign="top">
       <a href="https://docs.resq.software"><strong>Docs</strong></a><br>
-      Operations manual, platform concepts, integration guides, and API references.
+      Platform concepts and API references.
     </td>
     <td width="25%" valign="top">
       <a href="https://design.resq.software"><strong>Design</strong></a><br>
-      Component library and engineering design system used across RESQ interfaces.
+      Component library and engineering design system used across ResQ interfaces.
     </td>
   </tr>
 </table>
@@ -52,7 +52,7 @@ The onboarding flow authenticates with GitHub, installs a pinned Nix toolchain, 
 flowchart LR
     Foundation["Packages & building blocks<br/>npm · dotnet · vcpkg"]
     Tools["SDKs & developer tools<br/>dotnet-sdk · pypi · crates"]
-    Operations["Simulation & operations<br/>viz"]
+    Operations["Simulation<br/>viz"]
 
     Foundation --> Tools
     Tools --> Operations
@@ -95,4 +95,4 @@ Start with the repository's `AGENTS.md` for its architecture and local commands,
 
 Questions about the platform or an integration? Contact [contact@resq.software](mailto:contact@resq.software).
 
-Copyright 2026 ResQ Systems, Inc. Public RESQ projects are individually licensed; organization defaults are available under [Apache License 2.0](https://github.com/resq-software/.github/blob/main/LICENSE).
+Copyright 2026 ResQ Systems, Inc. Public ResQ projects are individually licensed; organization defaults are available under [Apache License 2.0](https://github.com/resq-software/.github/blob/main/LICENSE).
