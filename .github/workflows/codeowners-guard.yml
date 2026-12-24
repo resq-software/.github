@@ -1,0 +1,161 @@
+# Copyright 2026 ResQ Systems, Inc.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Asserts that this repository's CODEOWNERS actually gates anything.
+#
+# Org ruleset `default-branch-baseline` sets `require_code_owner_review: true`
+# with `required_approving_review_count: 0`. In that combination a CODEOWNERS
+# rule that resolves to nobody does not block -- it passes with no review at
+# all. The gate fails OPEN, silently, and no status check reports it.
+#
+# Two separate failure modes, so two separate checks:
+#
+#   1. CONTENT. The file is deleted, or a rule is added with no owner, or a
+#      path rule is added below the global line (GitHub applies the LAST
+#      matching pattern, not the most specific, so a later rule naming nobody
+#      silently un-owns those paths). Checked against the tree, no API.
+#
+#   2. RESOLUTION. Every owner is a team here, and a team only owns anything
+#      while it holds write access to the repository. Revoke that access --
+#      an org-settings action, with no commit and no pull request -- and
+#      GitHub drops the rule. The tree still looks correct. Only
+#      `GET /repos/{owner}/{repo}/codeowners/errors` reports it.
+#
+# Mode 2 is the reason this file exists and the reason it is not merely a
+# pull-request check: nothing about it originates in a commit, so a
+# push-triggered run can only notice it late. Callers should also invoke this
+# on a `schedule`.
+#
+# UNASSESSABLE IS NOT CLEAN. If the API call cannot be made -- wrong
+# permission, token without push access, network -- this fails. It follows
+# private-name-guard.yml: "a tree that was not assessed is not a clean tree".
+# A guard that degrades to a pass is worse than no guard, because it also
+# reports success.
+
+name: codeowners-guard
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: >-
+          Ref to resolve CODEOWNERS against for the RESOLUTION check. Defaults
+          to the repository's default branch, which is the ref the ruleset
+          actually enforces on. Pass a branch name to check a proposed change.
+        type: string
+        required: false
+        default: ""
+      expect-owner:
+        description: >-
+          Owner token every rule must name, e.g. `@resq-software/code-owners`.
+          Empty disables the check and only requires that SOME owner is named.
+        type: string
+        required: false
+        default: ""
+      runner:
+        description: Label(s) the job runs on. Mirrors repo-standards.yml.
+        type: string
+        required: false
+        default: "ubuntu-latest"
+
+permissions:
+  contents: read
+
+jobs:
+  codeowners-guard:
+    name: CODEOWNERS guard
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2
+        with:
+          egress-policy: audit
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check CODEOWNERS content
+        run: |
+          set -eu
+          file=""
+          for c in .github/CODEOWNERS CODEOWNERS docs/CODEOWNERS; do
+            if [ -f "$c" ]; then file="$c"; break; fi
+          done
+          if [ -z "$file" ]; then
+            echo "::error::No CODEOWNERS file. With require_code_owner_review and a review count of 0, this repository has no review gate at all."
+            exit 1
+          fi
+          echo "Found $file"
+
+          # Every rule line must name at least one owner. A rule is any line
+          # that is neither blank nor a comment; the first field is the
+          # pattern and every remaining field should be an owner.
+          bad=0
+          rules=0
+          while IFS= read -r line; do
+            case "$line" in ''|'#'*) continue ;; esac
+            rules=$((rules + 1))
+            # awk splits on any whitespace, so a tab-aligned file counts correctly;
+            # a herestring avoids SC2337 (grep's exit code behind a pipe under pipefail).
+            owners=$(awk '{n=0; for (i=2; i<=NF; i++) if ($i ~ /^@/) n++; print n}' <<<"$line")
+            if [ "$owners" -eq 0 ]; then
+              echo "::error file=$file::Rule names no owner, so it un-owns everything it matches: $line"
+              bad=1
+            fi
+          done < "$file"
+
+          # A file of nothing but comments parses fine and owns nothing, which is
+          # the same vacuous gate as having no file at all. Caught by testing a
+          # comment-only fixture, which an earlier revision of this check passed.
+          if [ "$rules" -eq 0 ]; then
+            echo "::error file=$file::$file contains no rules, only comments. Nothing is owned, so the review gate passes with no review."
+            bad=1
+          fi
+
+          if [ -n "${EXPECT_OWNER:-}" ]; then
+            while IFS= read -r line; do
+              case "$line" in ''|'#'*) continue ;; esac
+              if ! grep -qF -- "$EXPECT_OWNER" <<<"$line"; then
+                echo "::error file=$file::Rule does not name $EXPECT_OWNER. GitHub applies the LAST matching pattern, so this rule overrides the global owner for the paths it matches: $line"
+                bad=1
+              fi
+            done < "$file"
+          fi
+          [ "$bad" -eq 0 ] || exit 1
+          echo "Content check passed: $rules rule(s), each naming an owner."
+        env:
+          EXPECT_OWNER: ${{ inputs.expect-owner }}
+
+      - name: Check CODEOWNERS resolves (owners still hold write access)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -eu
+          if [ -n "$REF" ]; then
+            endpoint="repos/$REPO/codeowners/errors?ref=$REF"
+          else
+            # No ref: the API resolves against the default branch, which is the
+            # ref the ruleset enforces on.
+            endpoint="repos/$REPO/codeowners/errors"
+          fi
+          echo "GET $endpoint"
+
+          # Deliberately NOT `|| true`. A call that cannot be made is a failure,
+          # not a pass -- see this file's header.
+          if ! body=$(gh api "$endpoint" 2>err.txt); then
+            echo "::error::Could not read codeowners/errors, so CODEOWNERS resolution was NOT verified. This endpoint needs push access; if the caller restricted permissions, grant the token enough to read it rather than ignoring this."
+            sed -e 's/^/  /' err.txt >&2 || true
+            exit 1
+          fi
+
+          count=$(printf '%s' "$body" | jq '.errors | length')
+          if [ "$count" -ne 0 ]; then
+            echo "::error::$count CODEOWNERS error(s). An owner that GitHub cannot resolve is dropped from the rule, and the review gate then passes with no review at all."
+            printf '%s' "$body" | jq -r '.errors[] | "::error file=\(.path),line=\(.line)::\(.kind): \(.message) [\(.suggestion // "no suggestion")]"'
+            exit 1
+          fi
+          echo "Resolution check passed: 0 errors — every named owner resolves and holds write access."
