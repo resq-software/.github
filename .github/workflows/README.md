@@ -61,6 +61,40 @@ jobs:
 | `require-license` | bool | `true` | Require a `LICENSE`/`COPYING` file at the repo root. |
 | `readme-min-bytes` | string | `"500"` | README smaller than this is treated as a stub. |
 
+## `codeowners-guard.yml`
+
+Asserts that a repository's CODEOWNERS actually gates something.
+
+Org ruleset `default-branch-baseline` combines `require_code_owner_review:
+true` with `required_approving_review_count: 0`. In that combination a rule
+that resolves to nobody does **not** block — it passes with no review at all.
+The gate fails open, silently, and no status check reports it.
+
+Two independent failure modes, so two checks:
+
+| Check | Catches | How |
+| :-- | :-- | :-- |
+| Content | File deleted, a rule naming no owner, a comment-only file, or a later path rule overriding the global owner (GitHub applies the **last** matching pattern, not the most specific) | Reads the tree; no API |
+| Resolution | An owning team that no longer holds write access, so GitHub silently drops the rule | `GET /repos/{owner}/{repo}/codeowners/errors` |
+
+Resolution is the reason this exists. Revoking a team's repo access is an
+org-settings action — no commit, no pull request — so the tree still looks
+correct and only the API reports it. Call this on a `schedule` as well as on
+pull requests; a push-triggered run cannot notice an out-of-band change until
+somebody happens to push.
+
+If the API call cannot be made, the job **fails**. An unassessed repository is
+not a clean one, matching `private-name-guard.yml`: a guard that degrades to a
+pass is worse than no guard, because it also reports success.
+
+### Inputs
+
+| Input | Type | Default | Notes |
+| :-- | :-- | :-- | :-- |
+| `ref` | string | `""` | Ref for the resolution check. Empty resolves against the default branch, which is the ref the ruleset enforces on. |
+| `expect-owner` | string | `""` | Owner token every rule must name, e.g. `@resq-software/code-owners`. Empty requires only that *some* owner is named. |
+| `runner` | string | `"ubuntu-latest"` | Mirrors `repo-standards.yml`. |
+
 ## `security-scan.yml`
 
 Defense-in-depth security scan. All third-party `uses:` refs are SHA-pinned

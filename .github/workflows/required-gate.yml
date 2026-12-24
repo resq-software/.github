@@ -43,6 +43,16 @@ jobs:
     name: Repo standards
     uses: ./.github/workflows/repo-standards.yml
 
+  # Dogfood the CODEOWNERS guard on this repo itself. `expect-owner` is set
+  # because as of 2026-12-24 every rule in every active repo names the same
+  # team, so a rule naming anything else here is drift rather than a
+  # deliberate narrower owner. Revisit the input if that ever stops holding.
+  codeowners-guard:
+    name: CODEOWNERS guard
+    uses: ./.github/workflows/codeowners-guard.yml
+    with:
+      expect-owner: "@resq-software/code-owners"
+
   # Dogfood the private-name forward guard on this repo itself. Strict by
   # default -- that file's header explains why a hit is a true positive by
   # construction, and why a tree it could not assess fails rather than passes.
@@ -84,7 +94,7 @@ jobs:
 
   required:
     name: required
-    needs: [repo-standards, private-name-guard]
+    needs: [repo-standards, private-name-guard, codeowners-guard]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -96,6 +106,7 @@ jobs:
         env:
           REPO_STANDARDS_RESULT: ${{ needs.repo-standards.result }}
           PRIVATE_NAME_GUARD_RESULT: ${{ needs.private-name-guard.result }}
+          CODEOWNERS_GUARD_RESULT: ${{ needs.codeowners-guard.result }}
         run: |
           set -eu
           case "$REPO_STANDARDS_RESULT" in
@@ -110,4 +121,12 @@ jobs:
           case "$PRIVATE_NAME_GUARD_RESULT" in
             success) echo "ok — no private repository name in this tree" ;;
             *) echo "::error::private-name-guard returned: ${PRIVATE_NAME_GUARD_RESULT:-<empty>} — a tree that was not assessed is not a clean tree"; exit 1 ;;
+          esac
+          # Same reasoning as the guard above: `skipped` is not a pass. The
+          # whole point of this check is that a broken CODEOWNERS fails OPEN,
+          # so "the verifier did not run" is indistinguishable from "there is
+          # no gate" and must not be reported as success.
+          case "$CODEOWNERS_GUARD_RESULT" in
+            success) echo "ok — CODEOWNERS resolves and every rule names the org team" ;;
+            *) echo "::error::codeowners-guard returned: ${CODEOWNERS_GUARD_RESULT:-<empty>} — an unverified review gate is not a working review gate"; exit 1 ;;
           esac
