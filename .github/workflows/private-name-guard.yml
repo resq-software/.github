@@ -522,7 +522,7 @@ jobs:
           # whatever its casing.
           single_token() {
             case "$1" in
-              *-*|*_*|*.*) return 1 ;;
+              *-*|*_*|*.*|*/*) return 1 ;;
               *)           return 0 ;;
             esac
           }
@@ -687,6 +687,10 @@ jobs:
           fi
           if [ "$(parse_names 'ok-name @@bad' | grep -c . || true)" -ne 1 ]; then
             echo "::error title=private-name-guard::control failed -- the service-name parser did not drop a malformed entry, so a malformed regex could fail open on one name while the tree still reported as checked."
+            ctl_fail=1
+          fi
+          if single_token 'svc/name'; then
+            echo "::error title=private-name-guard::control failed -- a path entry with no hyphen, underscore or dot was classed single-token and would be WITHHELD from the scan, so a list written as plain path prefixes would never be searched while the tree still reported as assessed."
             ctl_fail=1
           fi
           if [ "$(parse_names 'svc/with-path/')" != "svc/with-path" ]; then
@@ -881,7 +885,7 @@ jobs:
             fi
             if [ "$bare_withheld" = yes ]; then
               echo
-              echo "> Some private repository names are a single token, with no separator to"
+              echo "> Some private repository and internal service names are a single token, with no separator to"
               echo "> tell them apart from an ordinary identifier or word, so they were"
               echo "> checked in qualified forms only -- \`<org>/<name>\`, \`<name>.git\`,"
               echo "> \`<name>@<40-hex>\` and \`repository_name: <name>\`. For those names two"
@@ -910,7 +914,7 @@ jobs:
                 echo "> \`$EVENT_NAME\` event, and there is no pull request to read. The title,"
                 echo "> body and commit messages of this change were NOT assessed here."
               elif [ "$tn" -eq 0 ]; then
-                echo "No private repository name appears in this pull request's title, body"
+                echo "No private repository or internal service name appears in this pull request's title, body"
                 echo "or added commit messages."
               else
                 echo "**$tn** location(s) in this pull request's TEXT name a private"
@@ -947,15 +951,15 @@ jobs:
           # coordinate was unusable, which defeats the point of reporting it.
           while IFS= read -r coord; do
             f=${coord%:*}; l=${coord##*:}
-            echo "::$lvl file=${f#./},line=$l,title=private-name-guard::this line names a private repository"
+            echo "::$lvl file=${f#./},line=$l,title=private-name-guard::this line names a private repository or an internal service"
           done < "$ctl/findings"
           while IFS= read -r coord; do
             f=${coord%:*}; l=${coord##*:}
             b=$(basename "$f")
             case "$b" in
-              commit-*) echo "::$lvl title=private-name-guard::commit ${b#commit-} line $l names a private repository in its MESSAGE. Amend it -- a merged commit message cannot be changed without rewriting history." ;;
-              *)        echo "::$lvl title=private-name-guard::this pull request's ${b//-/ } names a private repository at line $l. Edit it." ;;
+              commit-*) echo "::$lvl title=private-name-guard::commit ${b#commit-} line $l names a private repository or an internal service in its MESSAGE. Amend it -- a merged commit message cannot be changed without rewriting history." ;;
+              *)        echo "::$lvl title=private-name-guard::this pull request's ${b//-/ } names a private repository or an internal service at line $l. Edit it." ;;
             esac
           done < "$ctl/text-findings"
-          echo "private-name-guard: $n tree location(s) and $tn text location(s) name a private repository"
+          echo "private-name-guard: $n tree location(s) and $tn text location(s) name a private repository or an internal service"
           [ "$lvl" = warning ] || exit 1
