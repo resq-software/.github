@@ -65,9 +65,10 @@ on:
         default: true
       ref:
         description: >
-          Git ref to checkout. Caller's responsibility to pass a
-          trusted ref; persist-credentials:false is set on checkout
-          so the git token is not exposed.
+          Git ref to checkout. Must be a valid Git ref name (or commit
+          SHA); pull request refs are rejected. Caller's responsibility
+          to pass a trusted ref; persist-credentials:false is set on
+          checkout so the git token is not exposed.
         type: string
         required: false
         default: ""
@@ -99,9 +100,41 @@ jobs:
         with:
           egress-policy: audit
 
+      - name: Validate caller ref
+        env:
+          IN_REF: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$IN_REF" ]; then
+            exit 0
+          fi
+          # Trust policy first: no option-like values, no pull request refs.
+          case "$IN_REF" in
+            -*)
+              echo "::error::ref may not start with '-'" >&2
+              exit 1
+              ;;
+            refs/pull/*)
+              echo "::error::ref may not reference a pull request ref" >&2
+              exit 1
+              ;;
+          esac
+          # Then Git's own ref-name rules, so every valid branch or tag name passes
+          # (e.g. "_release", "v1.0+build") and "..", spaces, control characters,
+          # "~^:?*[\" and "@{" are rejected.
+          if ! git check-ref-format --allow-onelevel "$IN_REF"; then
+            echo "::error::ref is not a valid Git ref name" >&2
+            exit 1
+          fi
+          # check-ref-format already rejects newlines; stripping them makes the
+          # single-line guarantee explicit before the value reaches GITHUB_ENV.
+          SAFE_REF=$(printf '%s' "$IN_REF" | tr -d '\n')
+          echo "SAFE_REF=$SAFE_REF" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ env.SAFE_REF || github.ref }}
           persist-credentials: false
 
       - name: Validate caller inputs
