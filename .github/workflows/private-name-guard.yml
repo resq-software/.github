@@ -562,10 +562,18 @@ jobs:
           # regex, and grep then fails open on that one name while still
           # reporting the tree as checked. `/` is allowed, so an entry may be
           # either a bare service name or a path prefix such as `svc/name`.
+          #
+          # A trailing slash is stripped FIRST. `bare_re` appends a boundary
+          # excluding [A-Za-z0-9_.-], and `/` is not in that set, so the regex
+          # built from `svc/` demands a non-name character after the slash and
+          # can never match `svc/name` -- the very path it was written to cover.
+          # Normalising makes an entry written either way work, and an entry of
+          # only `/` strips to empty and is dropped by the check below.
           parse_names() {
             printf '%s\n' "$1" \
               | sed 's/[,;]/ /g' \
               | tr -s '[:space:]' '\n' \
+              | sed 's#/*$##' \
               | grep -xE '[A-Za-z0-9._/-]+' || true
           }
 
@@ -679,6 +687,10 @@ jobs:
           fi
           if [ "$(parse_names 'ok-name @@bad' | grep -c . || true)" -ne 1 ]; then
             echo "::error title=private-name-guard::control failed -- the service-name parser did not drop a malformed entry, so a malformed regex could fail open on one name while the tree still reported as checked."
+            ctl_fail=1
+          fi
+          if [ "$(parse_names 'svc/with-path/')" != "svc/with-path" ]; then
+            echo "::error title=private-name-guard::control failed -- a path entry written with a trailing slash did not normalise. bare_re appends a boundary excluding [A-Za-z0-9_.-], so the regex from 'svc/' cannot match 'svc/name': that name would go unchecked while the tree still reported as assessed."
             ctl_fail=1
           fi
           if [ "$(parse_names 'svc/with-path' | grep -c . || true)" -ne 1 ]; then
