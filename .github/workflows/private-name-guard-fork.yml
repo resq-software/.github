@@ -110,3 +110,4 @@ jobs:
       scan-text: true
     secrets:
       PRIVATE_NAME_GUARD_TOKEN: ${{ secrets.PRIVATE_NAME_GUARD_TOKEN }}
+      PRIVATE_NAME_GUARD_PATH_NAMES: ${{ secrets.PRIVATE_NAME_GUARD_PATH_NAMES }}

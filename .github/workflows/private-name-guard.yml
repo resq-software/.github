@@ -250,6 +250,15 @@ on:
       PRIVATE_NAME_GUARD_TOKEN:
         description: "Fine-grained org-wide token: Metadata: Read + Organization administration: Read, and nothing else. Narrow by design -- do not pass the sweep's broader secret. Required in practice."
         required: false
+      PRIVATE_NAME_GUARD_PATH_NAMES:
+        description: >
+          Newline-, comma- or space-separated list of internal SERVICE and PATH
+          names to search for, which are not repositories and so can never be
+          enumerated from the organisation API. Held in a secret precisely so
+          this public workflow file does not become the plaintext list of the
+          names it defends. Required in practice, for the same reason the token
+          is: an empty list makes every tree look clean.
+        required: false
 
 permissions:
   contents: read
@@ -350,6 +359,9 @@ jobs:
           # Inputs that reach `run:` are forwarded through env and referenced
           # as "$VAR", never interpolated at template time.
           GH_TOKEN: ${{ secrets.PRIVATE_NAME_GUARD_TOKEN }}
+          # The second name class. Never echoed, never written to the summary,
+          # and never passed to a command whose output is logged.
+          PATH_NAMES: ${{ secrets.PRIVATE_NAME_GUARD_PATH_NAMES }}
           ORG: ${{ github.repository_owner }}
           STRICT: ${{ inputs.strict }}
           SCAN_PATH: ${{ inputs.scan-path }}
@@ -429,6 +441,21 @@ jobs:
             exit 1
           fi
 
+          # An internal SERVICE name is not a repository, so no API call can
+          # enumerate it and the completeness cross-check below cannot cover it.
+          # The list therefore arrives by secret, and its absence is refused for
+          # exactly the reason a missing token is: a guard that searches for
+          # nothing reports every tree as clean.
+          #
+          # This is the half the repo-name tier structurally cannot see. A
+          # public SDK passed this guard for nine months while naming two
+          # internal services in its own doc comments, because both names are
+          # directories in a private repository rather than repositories.
+          if [ -z "${PATH_NAMES:-}" ]; then
+            echo "::error title=private-name-guard::PRIVATE_NAME_GUARD_PATH_NAMES is not set, so the internal service-name list would be empty and every tree would look clean for that whole class. Add the organization secret and grant this repository access to it, then forward it to this workflow."
+            exit 1
+          fi
+
           if ! priv_raw=$(gh api "/orgs/$ORG/repos?per_page=100&type=private" \
                             --paginate --jq '.[].name'); then
             echo "::error title=private-name-guard::cannot enumerate private repositories of $ORG. The token is present but the call failed, so nothing is known about this tree."
@@ -495,7 +522,7 @@ jobs:
           # whatever its casing.
           single_token() {
             case "$1" in
-              *-*|*_*|*.*) return 1 ;;
+              *-*|*_*|*.*|*/*) return 1 ;;
               *)           return 0 ;;
             esac
           }
@@ -526,6 +553,28 @@ jobs:
           bare_re() {
             e=$(ere "$1")
             printf '%s' "(^|[^A-Za-z0-9_.-])${e}([^A-Za-z0-9_.-]|\$)"
+          }
+
+          # Accepts newline, comma, semicolon or space separation, because the
+          # secret's formatting cannot be read back to confirm which it uses.
+          # Entries that are not well-formed are DROPPED, for the same reason
+          # the repo-name list drops them: a malformed line builds a malformed
+          # regex, and grep then fails open on that one name while still
+          # reporting the tree as checked. `/` is allowed, so an entry may be
+          # either a bare service name or a path prefix such as `svc/name`.
+          #
+          # A trailing slash is stripped FIRST. `bare_re` appends a boundary
+          # excluding [A-Za-z0-9_.-], and `/` is not in that set, so the regex
+          # built from `svc/` demands a non-name character after the slash and
+          # can never match `svc/name` -- the very path it was written to cover.
+          # Normalising makes an entry written either way work, and an entry of
+          # only `/` strips to empty and is dropped by the check below.
+          parse_names() {
+            printf '%s\n' "$1" \
+              | sed 's/[,;]/ /g' \
+              | tr -s '[:space:]' '\n' \
+              | sed 's#/*$##' \
+              | grep -xE '[A-Za-z0-9._/-]+' || true
           }
 
           # Emit `path:line` per hit and NOTHING of the matched text.
@@ -625,6 +674,34 @@ jobs:
             ctl_fail=1
           fi
 
+          # The parser is the one part of the service-name tier whose input
+          # cannot be inspected: the secret is write-only, so nothing proves the
+          # real list parsed to the length it should. A parse that silently
+          # yields fewer names reports every tree clean for the names it
+          # dropped, which is the same false assurance this guard exists to
+          # refuse -- so the parser is tested against a fixture of known length.
+          pc=$(parse_names "$(printf 'a-one, b-two;c-three\nd-four  e-five')" | grep -c . || true)
+          if [ "${pc:-0}" -ne 5 ]; then
+            echo "::error title=private-name-guard::control failed -- the service-name parser produced ${pc:-0} names from a five-name fixture covering all four separators, so the real list may be parsed short and every name it dropped would go unchecked."
+            ctl_fail=1
+          fi
+          if [ "$(parse_names 'ok-name @@bad' | grep -c . || true)" -ne 1 ]; then
+            echo "::error title=private-name-guard::control failed -- the service-name parser did not drop a malformed entry, so a malformed regex could fail open on one name while the tree still reported as checked."
+            ctl_fail=1
+          fi
+          if single_token 'svc/name'; then
+            echo "::error title=private-name-guard::control failed -- a path entry with no hyphen, underscore or dot was classed single-token and would be WITHHELD from the scan, so a list written as plain path prefixes would never be searched while the tree still reported as assessed."
+            ctl_fail=1
+          fi
+          if [ "$(parse_names 'svc/with-path/')" != "svc/with-path" ]; then
+            echo "::error title=private-name-guard::control failed -- a path entry written with a trailing slash did not normalise. bare_re appends a boundary excluding [A-Za-z0-9_.-], so the regex from 'svc/' cannot match 'svc/name': that name would go unchecked while the tree still reported as assessed."
+            ctl_fail=1
+          fi
+          if [ "$(parse_names 'svc/with-path' | grep -c . || true)" -ne 1 ]; then
+            echo "::error title=private-name-guard::control failed -- the service-name parser rejected a path-form entry, so a list written as paths would be dropped entirely."
+            ctl_fail=1
+          fi
+
           if [ "$ctl_fail" -ne 0 ]; then
             echo "::error title=private-name-guard::matcher self-test failed, so this tree was NOT assessed. A clean result is not being reported."
             exit 2
@@ -644,6 +721,26 @@ jobs:
               hits "$(bare_re "$name")" "" "$SCAN_PATH" >> "$ctl/findings"
             fi
           done < "$ctl/names"
+
+          # Second class: internal service and path names. Bare matching only --
+          # the qualified forms are all repository syntax (`<org>/<name>`,
+          # `<name>.git`, `<name>@<sha>`) and mean nothing for a service. The
+          # single-token policy is applied unchanged, because a one-word service
+          # name collides with ordinary prose exactly as a one-word repo name does.
+          parse_names "${PATH_NAMES}" > "$wk/svc-names"
+          if ! [ -s "$wk/svc-names" ]; then
+            echo "::error title=private-name-guard::PRIVATE_NAME_GUARD_PATH_NAMES is set but held no well-formed name, so the internal service-name class was NOT assessed and a clean result is not being reported."
+            exit 2
+          fi
+          svc_withheld=no
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            if single_token "$name"; then
+              svc_withheld=yes
+            else
+              hits "$(bare_re "$name")" "" "$SCAN_PATH" >> "$ctl/findings"
+            fi
+          done < "$wk/svc-names"
 
           # Numeric on the line field: a plain sort puts :11 before :7, which
           # reads as a missing hit when a reviewer scans the table.
@@ -746,6 +843,11 @@ jobs:
                 single_token "$name" || hits "$(bare_re "$name")" "" "$txt" >> "$ctl/text-findings"
               done < "$ctl/names"
 
+              while IFS= read -r name; do
+                [ -n "$name" ] || continue
+                single_token "$name" || hits "$(bare_re "$name")" "" "$txt" >> "$ctl/text-findings"
+              done < "$wk/svc-names"
+
               # Same refusal as the tree scan: a grep that errored means part of
               # the text was never read, so neither answer describes it.
               if [ -s "$wk/grep.failed" ]; then
@@ -765,9 +867,9 @@ jobs:
             echo "## Private-name forward guard"
             echo
             if [ "$n" -eq 0 ]; then
-              echo "No private repository name appears in this tree."
+              echo "No private repository or internal service name appears in this tree."
             else
-              echo "**$n** location(s) in this tree name a private repository."
+              echo "**$n** location(s) in this tree name a private repository or an internal service."
               echo
               echo "Paths and lines only -- the name itself is not printed here, because"
               echo "this log is world-readable. Open the path and line to see it."
@@ -783,7 +885,7 @@ jobs:
             fi
             if [ "$bare_withheld" = yes ]; then
               echo
-              echo "> Some private repository names are a single token, with no separator to"
+              echo "> Some private repository and internal service names are a single token, with no separator to"
               echo "> tell them apart from an ordinary identifier or word, so they were"
               echo "> checked in qualified forms only -- \`<org>/<name>\`, \`<name>.git\`,"
               echo "> \`<name>@<40-hex>\` and \`repository_name: <name>\`. For those names two"
@@ -796,6 +898,15 @@ jobs:
               echo "> conformance sweep, where a false positive costs a report and not a"
               echo "> blocked merge. Names joined by a separator are checked in both tiers."
             fi
+            if [ "$svc_withheld" = yes ]; then
+              echo
+              echo "> Some internal service names are a single token and were therefore NOT"
+              echo "> checked at all in this gate. A service name has no qualified form to"
+              echo "> fall back on -- \`<org>/<name>\` and \`<name>.git\` are repository"
+              echo "> syntax -- so withholding bare matching withholds the only tier there"
+              echo "> is. Renaming such a service to a separator-joined name is what brings"
+              echo "> it back into scope here; until then it is the sweep's to find."
+            fi
             if [ "${SCAN_TEXT:-false}" = "true" ]; then
               echo
               if [ "$text_scanned" = no ]; then
@@ -803,7 +914,7 @@ jobs:
                 echo "> \`$EVENT_NAME\` event, and there is no pull request to read. The title,"
                 echo "> body and commit messages of this change were NOT assessed here."
               elif [ "$tn" -eq 0 ]; then
-                echo "No private repository name appears in this pull request's title, body"
+                echo "No private repository or internal service name appears in this pull request's title, body"
                 echo "or added commit messages."
               else
                 echo "**$tn** location(s) in this pull request's TEXT name a private"
@@ -840,15 +951,15 @@ jobs:
           # coordinate was unusable, which defeats the point of reporting it.
           while IFS= read -r coord; do
             f=${coord%:*}; l=${coord##*:}
-            echo "::$lvl file=${f#./},line=$l,title=private-name-guard::this line names a private repository"
+            echo "::$lvl file=${f#./},line=$l,title=private-name-guard::this line names a private repository or an internal service"
           done < "$ctl/findings"
           while IFS= read -r coord; do
             f=${coord%:*}; l=${coord##*:}
             b=$(basename "$f")
             case "$b" in
-              commit-*) echo "::$lvl title=private-name-guard::commit ${b#commit-} line $l names a private repository in its MESSAGE. Amend it -- a merged commit message cannot be changed without rewriting history." ;;
-              *)        echo "::$lvl title=private-name-guard::this pull request's ${b//-/ } names a private repository at line $l. Edit it." ;;
+              commit-*) echo "::$lvl title=private-name-guard::commit ${b#commit-} line $l names a private repository or an internal service in its MESSAGE. Amend it -- a merged commit message cannot be changed without rewriting history." ;;
+              *)        echo "::$lvl title=private-name-guard::this pull request's ${b//-/ } names a private repository or an internal service at line $l. Edit it." ;;
             esac
           done < "$ctl/text-findings"
-          echo "private-name-guard: $n tree location(s) and $tn text location(s) name a private repository"
+          echo "private-name-guard: $n tree location(s) and $tn text location(s) name a private repository or an internal service"
           [ "$lvl" = warning ] || exit 1

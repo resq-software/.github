@@ -145,6 +145,17 @@ on:
           name; `secrets: inherit` would hand this workflow every secret the
           caller holds and trips zizmor's secrets-inherit audit.
         required: false
+      PRIVATE_NAME_GUARD_PATH_NAMES:
+        description: >
+          Internal SERVICE and PATH names, which are not repositories and so
+          can never be enumerated from the organisation API. Used only when
+          enable-private-name-guard is true, and relayed unchanged to
+          private-name-guard.yml. Held in a secret so this public file does
+          not become the plaintext list of the names it defends. Optional to
+          declare but required in practice: the guard hard-fails without it
+          rather than reporting a clean tree, because an empty list makes
+          every tree look clean for that whole class of name.
+        required: false
 
 permissions:
   contents: read
@@ -548,3 +559,4 @@ jobs:
     uses: ./.github/workflows/private-name-guard.yml
     secrets:
       PRIVATE_NAME_GUARD_TOKEN: ${{ secrets.PRIVATE_NAME_GUARD_TOKEN }}
+      PRIVATE_NAME_GUARD_PATH_NAMES: ${{ secrets.PRIVATE_NAME_GUARD_PATH_NAMES }}
