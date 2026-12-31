@@ -7,19 +7,20 @@
 # digest.
 #
 # Security posture:
-# 1. The caller-supplied ref is checked out with
-#    `persist-credentials: false` so the git token is isolated from
-#    the fetched code.
+# 1. The commit that triggered the calling run is checked out (no
+#    caller-supplied ref), with `persist-credentials: false` so the
+#    git token is isolated from the fetched code.
 # 2. All caller-controlled string inputs (image, registry, context,
 #    dockerfile, platforms, tags, build-args) are validated against
 #    allowlist regexes in a dedicated `Validate caller inputs` step,
 #    then re-exported to `$GITHUB_ENV` with a `SAFE_` prefix.
 #    Downstream steps reference `${{ env.SAFE_X }}` only — CodeQL
 #    treats SAFE_* as sanitized after explicit validation.
-# 3. The caller-controlled `ref` input is the documented trust
-#    boundary; the actions/untrusted-checkout/medium alert is
-#    dismissed with rationale because this is a reusable-workflow
-#    model where the caller is a sibling resq-software/* repo.
+# 3. There is deliberately no `ref` input. Letting a caller pick an
+#    arbitrary ref to build and push with packages/id-token write
+#    access is what actions/untrusted-checkout flags, and no input
+#    validation clears it. To publish a tag or branch, call this
+#    workflow from a run triggered on that tag or branch.
 
 name: docker-publish
 
@@ -63,15 +64,6 @@ on:
         type: boolean
         required: false
         default: true
-      ref:
-        description: >
-          Git ref to checkout. Must be a valid Git ref name (or commit
-          SHA); pull request refs are rejected. Caller's responsibility
-          to pass a trusted ref; persist-credentials:false is set on
-          checkout so the git token is not exposed.
-        type: string
-        required: false
-        default: ""
     outputs:
       image-digest:
         description: >
@@ -100,41 +92,8 @@ jobs:
         with:
           egress-policy: audit
 
-      - name: Validate caller ref
-        env:
-          IN_REF: ${{ inputs.ref }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -z "$IN_REF" ]; then
-            exit 0
-          fi
-          # Trust policy first: no option-like values, no pull request refs.
-          case "$IN_REF" in
-            -*)
-              echo "::error::ref may not start with '-'" >&2
-              exit 1
-              ;;
-            refs/pull/*)
-              echo "::error::ref may not reference a pull request ref" >&2
-              exit 1
-              ;;
-          esac
-          # Then Git's own ref-name rules, so every valid branch or tag name passes
-          # (e.g. "_release", "v1.0+build") and "..", spaces, control characters,
-          # "~^:?*[\" and "@{" are rejected.
-          if ! git check-ref-format --allow-onelevel "$IN_REF"; then
-            echo "::error::ref is not a valid Git ref name" >&2
-            exit 1
-          fi
-          # check-ref-format already rejects newlines; stripping them makes the
-          # single-line guarantee explicit before the value reaches GITHUB_ENV.
-          SAFE_REF=$(printf '%s' "$IN_REF" | tr -d '\n')
-          echo "SAFE_REF=$SAFE_REF" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: ${{ env.SAFE_REF || github.ref }}
           persist-credentials: false
 
       - name: Validate caller inputs
