@@ -65,6 +65,7 @@ jobs:
       scan-text: true
     secrets:
       PRIVATE_NAME_GUARD_TOKEN: ${{ secrets.PRIVATE_NAME_GUARD_TOKEN }}
+      PRIVATE_NAME_GUARD_PATH_NAMES: ${{ secrets.PRIVATE_NAME_GUARD_PATH_NAMES }}
 
   # Exercises the `fetch-commit` path that private-name-guard-fork.yml depends
   # on. That caller only fires on fork pull requests, and this repository has
@@ -91,6 +92,7 @@ jobs:
       scan-text: true
     secrets:
       PRIVATE_NAME_GUARD_TOKEN: ${{ secrets.PRIVATE_NAME_GUARD_TOKEN }}
+      PRIVATE_NAME_GUARD_PATH_NAMES: ${{ secrets.PRIVATE_NAME_GUARD_PATH_NAMES }}
 
   required:
     name: required
